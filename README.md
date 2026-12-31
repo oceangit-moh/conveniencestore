@@ -108,6 +108,32 @@ mvn test
 
 Tests use an in-memory H2 database; the running application uses MySQL by default.
 
+## Cloud deployment and CI/CD
+
+The application can be deployed as a Maven-built Spring Boot service. For a simple
+deployment, connect this GitHub repository to Railway and add a Railway MySQL
+database to the project.
+
+1. In Railway, create a project, add a MySQL database, and add this repository as
+   an application service. Deploy from the `main` branch.
+2. Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` in the application service's
+   Railway Variables settings. Use the database connection details provided by
+   Railway. `DB_URL` must be a JDBC URL, for example
+   `jdbc:mysql://HOST:PORT/DATABASE`.
+3. If Railway does not detect the start command automatically, set it to:
+   `java -jar target/convenience_store_api-1.0.0.jar`.
+4. Configure the GitHub `main` branch rules to require pull requests and a passing
+   **Test and build** status check. Railway can then deploy changes merged into
+   `main`.
+
+The GitHub Actions workflow at `.github/workflows/ci.yml` runs
+`mvn clean verify` for pull requests to `main` and pushes to `main`. It uses Java
+17 and Maven's dependency cache.
+
+Keep database credentials in Railway's Variables settings; never commit them to
+the repository. Before using real store data, add appropriate authentication and
+access restrictions for the API, and plan database backups and schema migrations.
+
 ## API
 
 All endpoints use JSON unless noted. The base URL below assumes the application is running locally at `http://localhost:8080`.
