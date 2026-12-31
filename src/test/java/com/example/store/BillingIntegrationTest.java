@@ -2,7 +2,9 @@ package com.example.store;
 
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -75,5 +77,37 @@ class BillingIntegrationTest {
         assertEquals(3, productRepository.findById(product.getId()).orElseThrow().getQuantity());
         assertEquals(1, productRepository.findById(scarceProduct.getId()).orElseThrow().getQuantity());
         assertEquals(0, saleRepository.count());
+    }
+
+    @Test
+    void receivingStockAddsUnitsToCurrentInventory() throws Exception {
+        mockMvc.perform(post("/api/inventory/{productId}/receive", product.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"quantity":5}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.quantity", is(8)));
+
+        assertEquals(8, productRepository.findById(product.getId()).orElseThrow().getQuantity());
+    }
+
+    @Test
+    void receivingStockRequiresAtLeastOneUnit() throws Exception {
+        mockMvc.perform(post("/api/inventory/{productId}/receive", product.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"quantity":0}
+                                """))
+                .andExpect(status().isBadRequest());
+
+        assertEquals(3, productRepository.findById(product.getId()).orElseThrow().getQuantity());
+    }
+
+    @Test
+    void allowsTheConfiguredAngularOriginToCallTheApi() throws Exception {
+        mockMvc.perform(get("/api/products").header("Origin", "http://localhost:4200"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:4200"));
     }
 }

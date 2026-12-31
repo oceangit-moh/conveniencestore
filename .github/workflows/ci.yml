@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, dev, dev_angular]
 
 permissions:
   contents: read
@@ -27,3 +27,6 @@ jobs:
 
       - name: Test and package
         run: mvn --batch-mode --no-transfer-progress clean verify
+
+      - name: Build deployment image
+        run: docker build --tag convenience-store-api:test .

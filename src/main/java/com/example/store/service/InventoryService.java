@@ -1,6 +1,7 @@
 package com.example.store.service;
 
 import com.example.store.dto.ProductResponse;
+import com.example.store.dto.StockReceiptRequest;
 import com.example.store.dto.StockUpdateRequest;
 import com.example.store.exception.ResourceNotFoundException;
 import com.example.store.model.Product;
@@ -24,6 +25,17 @@ public class InventoryService {
         Product product = productRepository.findByIdForUpdate(productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product " + productId + " was not found."));
         product.setQuantity(request.quantity());
+        return ProductResponse.from(product);
+    }
+
+    @Transactional
+    public ProductResponse receiveStock(Long productId, StockReceiptRequest request) {
+        Product product = productRepository.findByIdForUpdate(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product " + productId + " was not found."));
+        if (product.getQuantity() > Integer.MAX_VALUE - request.quantity()) {
+            throw new IllegalArgumentException("Stock quantity exceeds the supported limit.");
+        }
+        product.setQuantity(product.getQuantity() + request.quantity());
         return ProductResponse.from(product);
     }
 

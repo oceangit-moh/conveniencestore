@@ -2,7 +2,7 @@
 
 Convenience Store Management System
 
-A small store-management application with a Spring Boot REST API and a vanilla HTML, CSS, and JavaScript frontend. Manage products and inventory, create bills, and review sales.
+A small store-management application with a Spring Boot REST API and a separate Angular frontend project. Manage products and inventory, create bills, and review sales.
 
 ## Features
 
@@ -10,7 +10,7 @@ A small store-management application with a Spring Boot REST API and a vanilla H
 - Stock management and low-stock alerts for products with fewer than 10 units.
 - Billing cart and checkout with stock validation and automatic stock deduction.
 - Sales history and daily revenue lookup.
-- Responsive browser interface served by Spring Boot.
+- Responsive Angular browser interface hosted separately from the API.
 - Request validation, transactional billing, and product locking during stock changes.
 
 ## Technology stack
@@ -19,25 +19,25 @@ A small store-management application with a Spring Boot REST API and a vanilla H
 - Spring Boot 3.5.8
 - Spring Web, Spring Data JPA, and Jakarta Validation
 - MySQL and MySQL Connector/J
-- HTML, CSS, and vanilla JavaScript
 - Maven
 - H2 and Spring Boot Test for tests
 - Springdoc OpenAPI / Swagger UI
+- Angular 22 and TypeScript in the sibling `convenience_store_ui` project
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Browser["Browser<br/>HTML, CSS, JavaScript"]
-    Static["Spring Boot static resources<br/>src/main/resources/static"]
+    Browser["Browser"]
+    Frontend["Separate Angular service<br/>Nginx"]
     API["REST controllers<br/>/api"]
     Services["Product, inventory,<br/>billing, and sales services"]
     Repositories["Spring Data repositories"]
     Entities["JPA entities<br/>Product, Sale, SaleItem"]
     Database[("MySQL")]
 
-    Browser -->|"loads"| Static
-    Browser -->|"HTTP / JSON"| API
+    Browser --> Frontend
+    Frontend -->|"HTTP / JSON"| API
     API --> Services
     Services --> Repositories
     Repositories --> Entities
@@ -50,6 +50,7 @@ flowchart LR
 - JDK 17 or newer
 - Maven 3.6.3 or newer
 - MySQL server
+- For the separate UI project: Node.js 26.15.1 and Docker
 
 ## Installation and running
 
@@ -82,53 +83,65 @@ flowchart LR
    $env:DB_PASSWORD = "your-mysql-password"
    ```
 
-4. Run the application from the project directory:
+4. Run the Spring Boot API from the project directory:
 
    ```bash
    mvn spring-boot:run
    ```
 
-5. Open **http://localhost:8080/** to use the frontend. Do not open `index.html` directly as a `file://` URL; API requests need to go through the running Spring Boot application.
+5. In a second terminal, start the Angular development server from its sibling
+   project:
 
-   - Swagger UI: http://localhost:8080/swagger-ui.html
-   - OpenAPI JSON: http://localhost:8080/v3/api-docs
+   ```powershell
+   cd ..\convenience_store_ui
+   npm ci
+   npm start
+   ```
 
-To build an executable JAR:
+   Open **http://localhost:4200/**. The Angular development server proxies `/api`
+   requests to Spring Boot at `http://localhost:8080`. The local API base URL is
+   empty in `public/app-config.json`; Swagger UI remains at
+   `http://localhost:8080/swagger-ui.html`.
+
+Build the backend Docker image from this repository:
 
 ```bash
-mvn clean package
-java -jar target/convenience_store_api-1.0.0.jar
+docker build -t convenience-store-api .
 ```
 
-Run the tests with:
+Build or test the Angular project from `..\convenience_store_ui`:
 
 ```bash
-mvn test
+cd ..\convenience_store_ui
+npm test
+npm run build
 ```
 
-Tests use an in-memory H2 database; the running application uses MySQL by default.
+Run the backend tests with `mvn verify`. Backend tests use an in-memory H2
+database; the running application uses MySQL by default.
 
 ## Cloud deployment and CI/CD
 
-The application can be deployed as a Maven-built Spring Boot service. For a simple
-deployment, connect this GitHub repository to Railway and add a Railway MySQL
-database to the project.
+Deploy the backend and frontend as separate Railway services, with MySQL as a
+third service:
 
-1. In Railway, create a project, add a MySQL database, and add this repository as
-   an application service. Deploy from the `main` branch.
-2. Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` in the application service's
-   Railway Variables settings. Use the database connection details provided by
-   Railway. `DB_URL` must be a JDBC URL, for example
-   `jdbc:mysql://HOST:PORT/DATABASE`.
-3. If Railway does not detect the start command automatically, set it to:
-   `java -jar target/convenience_store_api-1.0.0.jar`.
-4. Configure the GitHub `main` branch rules to require pull requests and a passing
-   **Test and build** status check. Railway can then deploy changes merged into
-   `main`.
+1. Deploy this backend repository to Railway with a MySQL service. Set
+   `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` on the backend service. Generate a
+   public HTTPS domain for the API.
+2. In the separate `convenience_store_ui` project, set `apiBaseUrl` in
+   `public/app-config.json` to the backend's public URL, without a trailing
+   slash.
+3. Push the UI project to its own GitHub repository and connect that repository
+   to a separate Railway service. It uses its own Dockerfile to build Angular
+   and serve it with Nginx. Generate a public HTTPS domain for the UI.
+4. Set the backend service's `CORS_ALLOWED_ORIGINS` variable to the exact UI
+   origin, such as `https://your-frontend.up.railway.app`.
+5. Require passing CI checks before merging each repository's `main` branch.
+   Enable Railway automatic deployments and **Wait for CI** on both services.
 
-The GitHub Actions workflow at `.github/workflows/ci.yml` runs
-`mvn clean verify` for pull requests to `main` and pushes to `main`. It uses Java
-17 and Maven's dependency cache.
+This repository's `.github/workflows/ci.yml` tests the backend and builds its
+Docker image. The separate UI project has its own workflow for Angular tests,
+build, and image validation.
 
 Keep database credentials in Railway's Variables settings; never commit them to
 the repository. Before using real store data, add appropriate authentication and
@@ -177,6 +190,7 @@ The product `version` used for optimistic locking is stored in the database but 
 | --- | --- | --- | --- |
 | `GET` | `/api/inventory/low-stock` | List products with quantity below 10 | `200 OK` |
 | `PUT` | `/api/inventory/{productId}` | Set a product's stock quantity | `200 OK` |
+| `POST` | `/api/inventory/{productId}/receive` | Add received delivery units to current stock | `200 OK` |
 
 Stock update request:
 
@@ -187,6 +201,18 @@ Stock update request:
 ```
 
 The response is a product object. Quantity must be zero or greater.
+
+To receive a delivery without replacing the existing stock count:
+
+```json
+{
+  "quantity": 12
+}
+```
+
+The receive quantity must be at least 1. The endpoint locks the product while
+adding units, so a concurrent checkout cannot silently overwrite the stock
+receipt. It returns the updated product object.
 
 ### Billing
 
@@ -287,6 +313,14 @@ curl -X PUT http://localhost:8080/api/inventory/1 \
   -d '{"quantity":35}'
 ```
 
+Receive 12 units for product 1:
+
+```bash
+curl -X POST http://localhost:8080/api/inventory/1/receive \
+  -H "Content-Type: application/json" \
+  -d '{"quantity":12}'
+```
+
 Create a bill for two units of product 1:
 
 ```bash
@@ -305,6 +339,7 @@ curl "http://localhost:8080/api/sales/daily-revenue?date=2026-12-30"
 ## Project layout
 
 ```text
+Dockerfile        Backend-only Spring Boot image
 src/
   main/
     java/com/example/store/
@@ -314,7 +349,6 @@ src/
       repository/   Spring Data repositories
       service/      Application and transaction logic
     resources/
-      static/       Frontend served by Spring Boot
       application.properties
   test/
     java/           Integration tests
